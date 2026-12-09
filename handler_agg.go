@@ -2,25 +2,85 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"log"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/shidou26/blog-aggregator/internal/database"
 )
 
-func handlerAggregate(s *state, cmd command) error {
-	if len(cmd.args) != 0 {
-		return fmt.Errorf("usage: %v", cmd.name)
+func scrapeFeeds(s *state) {
+	feed, err := s.db.GetNextFeedToFetch(context.Background())
+	if err != nil {
+		log.Println("Couldn't get next feeds to fetch", err)
+		return
+	}
+	log.Println("Found a feed to fetch")
+
+	err = s.db.MarkFeedFetched(context.Background(), feed.ID)
+	if err != nil {
+		log.Printf("Couldn't mark feed %s fetched: %v", feed.Name, err)
+		return 
+	} 
+
+	body, err := fetchFeed(context.Background(), feed.Url)
+	if err != nil {
+		log.Printf("Couldn't collect feed %s: %v", feed.Name, err)
+		return
 	}
 
-	feed, err := fetchFeed(context.Background(), "https://www.wagslane.dev/index.xml")
+	for _, post := range body.Channel.Item {
+		publishedAt := sql.NullTime{}
+		if t, err := time.Parse(time.RFC1123Z, post.PubDate); err == nil {
+			publishedAt = sql.NullTime{
+				Time: t,
+				Valid: true,
+			}
+		}
+		_, err := s.db.CreatePost(
+			context.Background(),
+			database.CreatePostParams{
+				ID: uuid.New(),
+				CreatedAt: time.Now(),
+				UpdatedAt: time.Now(),
+				Title: post.Title,
+				Url: post.Link,
+				Description: sql.NullString{
+					String: post.Description,
+					Valid: post.Description != "",
+				},
+				PublishedAt: publishedAt,
+				FeedID: feed.ID,
+			},
+		)		
+		if err != nil {
+			log.Printf("Couldn't create post: %v", err)
+		}
+	}
+	log.Printf("Feed %s collected, %v posts found", feed.Name, len(body.Channel.Item))
+}
+
+func handlerAggregate(s *state, cmd command) error {
+	if len(cmd.args) != 1 {
+		return fmt.Errorf("usage: %v <time>", cmd.name)
+	}
+
+	timeBetweenReqs, err := time.ParseDuration(cmd.args[0])
 	if err != nil {
 		return err
 	}
+	if timeBetweenReqs <= 0 {
+		return fmt.Errorf("interval must be positive")
+	}
 
-	fmt.Printf("Feed: %+v\n", feed)
-	return nil
+	fmt.Printf("Collecting feeds every %s...\n", timeBetweenReqs)
+	ticker := time.NewTicker(timeBetweenReqs)
+	for ; ; <-ticker.C {
+		scrapeFeeds(s)
+	}
 }
 
 func handlerAddFeed(s *state, cmd command, user database.User) error {
@@ -77,6 +137,43 @@ func handlerListFeed(s *state, cmd command) error {
 			return err
 		}
 		fmt.Printf("%v %v %v\n", feed.Name, feed.Url, user.Name)
+	}
+
+	return nil
+}
+
+func handlerBrowse(s *state, cmd command, user database.User) error {
+	if len(cmd.args) > 1 {
+		return fmt.Errorf("usage: %v <n>(optional)", cmd.name)
+	}
+
+	lim := int32(2)
+	if len(cmd.args) == 1 {
+		parsedLim, err := strconv.ParseInt(cmd.args[0], 10, 32)
+		if err != nil {
+			return err
+		}
+		lim = int32(parsedLim)
+	}
+
+	posts, err := s.db.GetPost(
+		context.Background(),
+		database.GetPostParams{
+			UserID: user.ID,
+			Limit: lim,
+		},
+	)
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("Found %d posts for user %s:\n", len(posts), user.Name)
+	for _, post := range posts {
+		fmt.Printf("%s from %s\n", post.PublishedAt.Time.Format("Mon Jan 2"), post.FeedName)
+		fmt.Printf("--- %s ---\n", post.Title)
+		fmt.Printf("    %v\n", post.Description.String)
+		fmt.Printf("Link: %s\n", post.Url)
+		fmt.Println("=====================================")
 	}
 
 	return nil
