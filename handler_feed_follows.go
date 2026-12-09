@@ -9,14 +9,9 @@ import (
 	"github.com/shidou26/blog-aggregator/internal/database"
 )
 
-func handlerFollow(s *state, cmd command) error {
+func handlerFollow(s *state, cmd command, user database.User) error {
 	if len(cmd.args) != 1 {
 		return fmt.Errorf("usage: %v <url>", cmd.name)
-	}
-
-	user, err := s.db.GetUser(context.Background(), s.cfg.Username)
-	if err != nil {
-		return err
 	}
 
 	feed, err := s.db.GetFeedFromURL(context.Background(), cmd.args[0])
@@ -42,14 +37,9 @@ func handlerFollow(s *state, cmd command) error {
 	return nil
 }
 
-func handlerFollowing(s *state, cmd command) error {
+func handlerFollowing(s *state, cmd command, user database.User) error {
 	if len(cmd.args) != 0 {
 		return fmt.Errorf("usage: %v", cmd.name)
-	}
-
-	user, err := s.db.GetUser(context.Background(), s.cfg.Username)
-	if err != nil {
-		return err
 	}
 
 	follows, err := s.db.GetFeedFollowsForUser(context.Background(), user.ID)
@@ -65,6 +55,30 @@ func handlerFollowing(s *state, cmd command) error {
 	fmt.Printf("Feed follows for user %s:\n", user.Name)
 	for _, follow := range follows {
 		fmt.Println(follow.FeedName)
+	}
+
+	return nil
+}
+
+func handlerUnfollow(s *state, cmd command, user database.User) error {
+	if len(cmd.args) != 1 {
+		return fmt.Errorf("usage: %v", cmd.name)
+	} 
+
+	feed, err := s.db.GetFeedFromURL(context.Background(), cmd.args[0])
+	if err != nil {
+		return err
+	}
+
+	err = s.db.DeleteFeedFollows(
+		context.Background(),
+		database.DeleteFeedFollowsParams{
+			FeedID: feed.ID,
+			UserID: user.ID,
+		},
+	)
+	if err != nil {
+		return err
 	}
 
 	return nil
