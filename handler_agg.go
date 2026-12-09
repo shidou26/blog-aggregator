@@ -32,6 +32,7 @@ func scrapeFeeds(s *state) {
 		return
 	}
 
+	newPosts := 0
 	for _, post := range body.Channel.Item {
 		publishedAt := sql.NullTime{}
 		if t, err := time.Parse(time.RFC1123Z, post.PubDate); err == nil {
@@ -40,7 +41,7 @@ func scrapeFeeds(s *state) {
 				Valid: true,
 			}
 		}
-		_, err := s.db.CreatePost(
+		inserted, err := s.db.CreatePost(
 			context.Background(),
 			database.CreatePostParams{
 				ID: uuid.New(),
@@ -58,9 +59,11 @@ func scrapeFeeds(s *state) {
 		)		
 		if err != nil {
 			log.Printf("Couldn't create post: %v", err)
+			continue
 		}
+		newPosts += int(inserted)
 	}
-	log.Printf("Feed %s collected, %v posts found", feed.Name, len(body.Channel.Item))
+	log.Printf("Feed %s collected, %d posts found, %d new", feed.Name, len(body.Channel.Item), newPosts)
 }
 
 func handlerAggregate(s *state, cmd command) error {
