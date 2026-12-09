@@ -41,7 +41,6 @@ func Read() (Config, error) {
 		return Config{}, err
 	}
 	return data, nil
-
 }
 
 func (data *Config) SetUser(user string) error {

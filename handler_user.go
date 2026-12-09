@@ -55,27 +55,14 @@ func handlerRegister(s *state, cmd command) error {
 	return nil
 }
 
-func handlerReset(s *state, cmd command) error {
+func handlerList(s *state, cmd command) error {
 	if len(cmd.args) != 0 {
 		return fmt.Errorf("usage: %v", cmd.name)
 	}
 
-	err := s.db.ResetUser(context.Background())
-	if err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func handlerList(s *state, cmd command) error {
-	if len(cmd.args) != 0 {
-		return fmt.Errorf("usage: %v", cmd.name)	
-	}
-
 	users, err := s.db.GetUsers(context.Background())
 	if err != nil {
-		return err 
+		return err
 	}
 
 	for _, user := range users {
